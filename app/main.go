@@ -80,6 +80,39 @@ func decodeBencodeList(bencodedString string, pos int) (decodeRes, error) {
 	return decodeRes{res: decodedValues, nextIdx: idx + 1}, nil
 }
 
+func decodeBencodeDict(bencodedString string, pos int) (decodeRes, error) {
+	decodedMap := make(map[string]interface{})
+	idx := 1
+	for {
+		if idx >= len(bencodedString) {
+			return decodeRes{}, errorAt(pos, "dictionary is missing its closing 'e'")
+		}
+		if bencodedString[idx] == 'e' {
+			break
+		}
+		key, err := decodeAt(bencodedString[idx:], pos + idx)
+		if err != nil {
+			return decodeRes{}, err
+		}
+
+		keyStr, ok := key.res.(string)
+		if !ok {
+			return decodeRes{}, errorAt(pos, "dictionary key type is not string. got=%T, val=%v", key.res, key.res)
+		}
+
+		idx += key.nextIdx
+
+		value, err := decodeAt(bencodedString[idx:], pos + idx)
+		if err != nil {
+			return decodeRes{}, err
+		}
+		decodedMap[keyStr] = value.res
+		idx += value.nextIdx
+
+	}
+	return decodeRes{res: decodedMap, nextIdx: idx + 1}, nil
+}
+
 func decodeBencode(bencodedString string) (decodeRes, error) {
 	return decodeAt(bencodedString, 0)
 }
@@ -96,6 +129,8 @@ func decodeAt(bencodedString string, pos int) (decodeRes, error) {
 		return decodeBencodeInt(bencodedString, pos)
 	case first == 'l':
 		return decodeBencodeList(bencodedString, pos)
+	case first == 'd':
+		return decodeBencodeDict(bencodedString, pos)
 	default:
 		return decodeRes{}, errorAt(pos, "unexpected character %q", first)
 	}
