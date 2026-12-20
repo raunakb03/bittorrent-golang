@@ -9,57 +9,96 @@ import (
 	"unicode"
 )
 
-var _ = json.Marshal
+type decodeRes struct {
+	res     interface{}
+	nextIdx int
+}
 
-func  decodeBencodeString(bencodedString string) (interface{}, error) {
+func errorAt(pos int, format string, args ...interface{}) error {
+	return fmt.Errorf("at byte %d: %s", pos, fmt.Sprintf(format, args...))
+}
+
+func decodeBencodeString(bencodedString string, pos int) (decodeRes, error) {
+	res := decodeRes{}
 	firstColonIndex := strings.Index(bencodedString, ":")
 	if firstColonIndex == -1 {
-		return "", fmt.Errorf("invalid string: missing ':'")
+		return res, errorAt(pos, "invalid string: missing ':' after length")
 	}
 
-	length, err := strconv.Atoi(bencodedString[:firstColonIndex])
+	lengthStr := bencodedString[:firstColonIndex]
+	length, err := strconv.Atoi(lengthStr)
 	if err != nil {
-		return "", err
+		return res, errorAt(pos, "invalid string length %q", lengthStr)
 	}
 	if length < 0 {
-		return "", fmt.Errorf("invalid string length %d", length)
+		return res, errorAt(pos, "invalid string length %d", length)
 	}
 
 	start := firstColonIndex + 1
 	end := start + length
 	if end > len(bencodedString) {
-		return "", fmt.Errorf("string length %d exceeds available data", length)
+		return res, errorAt(pos, "string length %d exceeds the %d bytes remaining",
+			length, len(bencodedString)-start)
 	}
 
-	return bencodedString[start:end], nil
+	return decodeRes{res: bencodedString[start:end], nextIdx: end}, nil
 }
 
-func decodeBencodeInt(bencodedString string) (interface{}, error) {
+func decodeBencodeInt(bencodedString string, pos int) (decodeRes, error) {
+	res := decodeRes{}
 	eIdx := strings.Index(bencodedString, "e")
 	if eIdx == -1 {
-		return "", fmt.Errorf("invalid integer: missing 'e'")
+		return res, errorAt(pos, "invalid integer: missing closing 'e'")
 	}
 
-	val, err := strconv.Atoi(bencodedString[1:eIdx])
+	numStr := bencodedString[1:eIdx]
+	val, err := strconv.Atoi(numStr)
 	if err != nil {
-		return "", err
+		return res, errorAt(pos, "invalid integer %q", numStr)
 	}
 
-	return val, nil
+	return decodeRes{res: val, nextIdx: eIdx + 1}, nil
 }
 
-
-func decodeBencode(bencodedString string) (interface{}, error) {
-	if len(bencodedString) == 0 {
-		return "", fmt.Errorf("error decoding: Input length 0")
+func decodeBencodeList(bencodedString string, pos int) (decodeRes, error) {
+	decodedValues := []interface{}{}
+	idx := 1
+	for {
+		if idx >= len(bencodedString) {
+			return decodeRes{}, errorAt(pos, "list is missing its closing 'e'")
+		}
+		if bencodedString[idx] == 'e' {
+			break
+		}
+		val, err := decodeAt(bencodedString[idx:], pos+idx)
+		if err != nil {
+			return decodeRes{}, err
+		}
+		decodedValues = append(decodedValues, val.res)
+		idx += val.nextIdx
 	}
-	if unicode.IsDigit(rune(bencodedString[0])) {
-		return decodeBencodeString(bencodedString)
-	} else if bencodedString[0] == 'i' {
-		return decodeBencodeInt(bencodedString)
-	} 
+	return decodeRes{res: decodedValues, nextIdx: idx + 1}, nil
+}
 
-	return "", fmt.Errorf("error decoding: Invalid input: %s", bencodedString)
+func decodeBencode(bencodedString string) (decodeRes, error) {
+	return decodeAt(bencodedString, 0)
+}
+
+func decodeAt(bencodedString string, pos int) (decodeRes, error) {
+	if len(bencodedString) == 0 {
+		return decodeRes{}, errorAt(pos, "unexpected end of input")
+	}
+
+	switch first := bencodedString[0]; {
+	case unicode.IsDigit(rune(first)):
+		return decodeBencodeString(bencodedString, pos)
+	case first == 'i':
+		return decodeBencodeInt(bencodedString, pos)
+	case first == 'l':
+		return decodeBencodeList(bencodedString, pos)
+	default:
+		return decodeRes{}, errorAt(pos, "unexpected character %q", first)
+	}
 }
 
 func main() {
@@ -71,7 +110,7 @@ func main() {
 			fmt.Println(err)
 			return
 		}
-		jsonOutput, _ := json.Marshal(decoded)
+		jsonOutput, _ := json.Marshal(decoded.res)
 		fmt.Println(string(jsonOutput))
 	} else {
 		fmt.Println("Unknown command: " + command)
