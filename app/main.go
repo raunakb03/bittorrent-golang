@@ -138,7 +138,8 @@ func decodeAt(bencodedString string, pos int) (decodeRes, error) {
 
 func main() {
 	command := os.Args[1]
-	if command == "decode" {
+	switch command {
+	case "decode":
 		bencodedValue := os.Args[2]
 		decoded, err := decodeBencode(bencodedValue)
 		if err != nil {
@@ -147,7 +148,34 @@ func main() {
 		}
 		jsonOutput, _ := json.Marshal(decoded.res)
 		fmt.Println(string(jsonOutput))
-	} else {
+	case "info":
+		data, err := os.ReadFile(os.Args[2])
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		decoded, err := decodeBencode(string(data))
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+
+		mp, ok := decoded.res.(map[string]interface{})
+		if !ok {
+			fmt.Printf("interface is not of type dictionary. got=%T", decoded.res)
+			return
+		}
+
+		info_dict, ok := mp["info"].(map[string]interface{})
+		if !ok {
+			fmt.Printf("interface is not of type dictionary. got=%T", decoded.res)
+			return
+		}
+
+		fmt.Printf("Tracker URL: %s\n", mp["announce"])
+		fmt.Printf("Length: %d\n", info_dict["length"])
+
+	default:
 		fmt.Println("Unknown command: " + command)
 		os.Exit(1)
 	}
