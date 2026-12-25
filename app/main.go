@@ -1,9 +1,11 @@
 package main
 
 import (
+	"crypto/sha1"
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -136,6 +138,89 @@ func decodeAt(bencodedString string, pos int) (decodeRes, error) {
 	}
 }
 
+/*
+string => len:value
+integer => i52e
+list =>  l5:helloi52ee
+map => d<eles>e
+*/
+
+func encodeString(value string) (string, error) {
+	str := strconv.Itoa(len(value)) + ":" + value
+	return str, nil
+}
+
+func encodeInteger(value int) (string, error) {
+	str := "i" + strconv.Itoa(value) + "e"
+	return str, nil
+}
+
+func encodeList(value []interface{}) (string, error) {
+	var str string
+	str += "l"
+	for _, ele := range value {
+		val, err := encodeBencode(decodeRes{res: ele})
+		if err != nil {
+			return "", err
+		}
+		str += val
+	}
+	str += "e"
+	return str, nil
+}
+
+func encodeMap(value map[string]interface{}) (string, error) {
+	var str string
+	str += "d"
+
+	keys := make([]string, 0)
+	for key := range value {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		val := value[key]
+		keyStr, err := encodeString(key)
+		if err != nil {
+			return "", err
+		}
+		str += keyStr
+		valeStr, err := encodeBencode(decodeRes{res: val})
+		if err != nil {
+			return "", err
+		}
+		str += valeStr
+	}
+	str += "e"
+	return str, nil 
+}
+
+func encodeBencode(decoded decodeRes) (string, error) {
+	res := decoded.res
+
+	valInt, ok := res.(int)
+	if ok {
+		return encodeInteger(valInt)
+	}
+
+	valString, ok := res.(string)
+	if ok {
+		return encodeString(valString)
+	}
+
+	valList, ok := res.([]interface{})
+	if ok {
+		return encodeList(valList)
+	}
+
+	valMap, ok := res.(map[string]interface{})
+	if ok {
+		return encodeMap(valMap)
+	}
+
+	return "", fmt.Errorf("error encoding the list")
+}
+
 func main() {
 	command := os.Args[1]
 	switch command {
@@ -166,14 +251,23 @@ func main() {
 			return
 		}
 
-		info_dict, ok := mp["info"].(map[string]interface{})
+		infoDict, ok := mp["info"].(map[string]interface{})
 		if !ok {
 			fmt.Printf("interface is not of type dictionary. got=%T", decoded.res)
 			return
 		}
 
+		encodedInfoDict, err := encodeBencode(decodeRes{res: infoDict})
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+
+		infoHash := sha1.Sum([]byte(encodedInfoDict))
+
 		fmt.Printf("Tracker URL: %s\n", mp["announce"])
-		fmt.Printf("Length: %d\n", info_dict["length"])
+		fmt.Printf("Length: %d\n", infoDict["length"])
+		fmt.Printf("Info Hash: %x\n", infoHash)
 
 	default:
 		fmt.Println("Unknown command: " + command)
