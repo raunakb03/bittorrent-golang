@@ -11,17 +11,128 @@ import (
 	"unicode"
 )
 
-type decodeRes struct {
+type DecodeRes struct {
 	res     interface{}
 	nextIdx int
 }
+
+type Torrent struct {
+	dataBytes	[]byte
+	announce	string
+	infoDict	map[string]interface{}
+}
+
+func (t *Torrent) ReadTorrent(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		fmt.Println(err)
+		return err
+	}
+
+	t.dataBytes = data
+
+	return nil
+
+}
+
+func (t* Torrent) DecodeBencode() (DecodeRes, error) {
+	decoded, err := decodeBencode(string(t.dataBytes))
+	if err != nil {
+		return DecodeRes{}, err
+	}
+
+	return decoded, nil
+}
+
+func (t *Torrent) DecodeTorrent() error {
+	decoded, err := t.DecodeBencode()
+	if err != nil {
+		return err
+	}
+	mp, ok := decoded.res.(map[string]interface{})
+	if !ok {
+		return err
+	}
+
+	announce, ok  := mp["announce"].(string)
+	if !ok {
+		return fmt.Errorf("announce is not of type string, got=%T", mp["announce"])
+	}
+	t.announce = announce
+
+	infoDict, ok := mp["info"].(map[string]interface{})
+	if !ok {
+		return fmt.Errorf("interface is not of type dictionary. got=%T", decoded.res)
+
+	}
+	t.infoDict = infoDict
+	return nil
+}
+
+func (t* Torrent) GetInfoHash() (string, error) {
+	if t.infoDict == nil {
+		return "", fmt.Errorf("empty infoDict. Try decoding torrent first")
+	}
+	encodedInfoDict, err := encodeBencode(DecodeRes{res: t.infoDict})
+	if err != nil {
+		return "", fmt.Errorf("%s", err)
+	}
+
+	return encodedInfoDict, nil
+}
+
+func (t* Torrent) GetSHA1InfoHash() ([20]byte, error) {
+	if t.infoDict == nil {
+		return [20]byte{}, fmt.Errorf("empty infoDict. Try decoding torrent first")
+	}
+	encodedInfoDict, err := t.GetInfoHash()
+	if err != nil {
+		return [20]byte{}, err
+	}
+	infoHash := sha1.Sum([]byte(encodedInfoDict))
+	return infoHash, nil
+}
+
+func (t* Torrent) GetPieceLength() (int, error) {
+	if t.infoDict == nil {
+		return -1, fmt.Errorf("empty infoDict. Try decoding torrent first")
+	}
+
+	pieceLength, ok := t.infoDict["piece length"].(int)
+	if !ok {
+		return -1, fmt.Errorf("pieceLength is not of type int, got=%T", t.infoDict["piece length"])
+	}
+
+	return pieceLength, nil
+}
+
+func (t* Torrent) GetPieces() ([][]byte, error) {
+	if t.infoDict == nil {
+		return nil, fmt.Errorf("empty infoDict. Try decoding torrent first")
+	}
+	piecesStr, ok := t.infoDict["pieces"].(string)
+	if !ok {
+		return nil, fmt.Errorf("pieces is not of type int, got=%T", t.infoDict["pieces"])
+	}
+
+	idx := 0
+	pieces := make([][]byte, 0)
+
+	for idx + 20 <= len(piecesStr) {
+		pieces = append(pieces, []byte(piecesStr[idx:idx+20]))
+		idx += 20
+	}
+
+	return pieces, nil
+}
+
 
 func errorAt(pos int, format string, args ...interface{}) error {
 	return fmt.Errorf("at byte %d: %s", pos, fmt.Sprintf(format, args...))
 }
 
-func decodeBencodeString(bencodedString string, pos int) (decodeRes, error) {
-	res := decodeRes{}
+func decodeBencodeString(bencodedString string, pos int) (DecodeRes, error) {
+	res := DecodeRes{}
 	firstColonIndex := strings.Index(bencodedString, ":")
 	if firstColonIndex == -1 {
 		return res, errorAt(pos, "invalid string: missing ':' after length")
@@ -43,11 +154,11 @@ func decodeBencodeString(bencodedString string, pos int) (decodeRes, error) {
 			length, len(bencodedString)-start)
 	}
 
-	return decodeRes{res: bencodedString[start:end], nextIdx: end}, nil
+	return DecodeRes{res: bencodedString[start:end], nextIdx: end}, nil
 }
 
-func decodeBencodeInt(bencodedString string, pos int) (decodeRes, error) {
-	res := decodeRes{}
+func decodeBencodeInt(bencodedString string, pos int) (DecodeRes, error) {
+	res := DecodeRes{}
 	eIdx := strings.Index(bencodedString, "e")
 	if eIdx == -1 {
 		return res, errorAt(pos, "invalid integer: missing closing 'e'")
@@ -59,69 +170,69 @@ func decodeBencodeInt(bencodedString string, pos int) (decodeRes, error) {
 		return res, errorAt(pos, "invalid integer %q", numStr)
 	}
 
-	return decodeRes{res: val, nextIdx: eIdx + 1}, nil
+	return DecodeRes{res: val, nextIdx: eIdx + 1}, nil
 }
 
-func decodeBencodeList(bencodedString string, pos int) (decodeRes, error) {
+func decodeBencodeList(bencodedString string, pos int) (DecodeRes, error) {
 	decodedValues := []interface{}{}
 	idx := 1
 	for {
 		if idx >= len(bencodedString) {
-			return decodeRes{}, errorAt(pos, "list is missing its closing 'e'")
+			return DecodeRes{}, errorAt(pos, "list is missing its closing 'e'")
 		}
 		if bencodedString[idx] == 'e' {
 			break
 		}
 		val, err := decodeAt(bencodedString[idx:], pos+idx)
 		if err != nil {
-			return decodeRes{}, err
+			return DecodeRes{}, err
 		}
 		decodedValues = append(decodedValues, val.res)
 		idx += val.nextIdx
 	}
-	return decodeRes{res: decodedValues, nextIdx: idx + 1}, nil
+	return DecodeRes{res: decodedValues, nextIdx: idx + 1}, nil
 }
 
-func decodeBencodeDict(bencodedString string, pos int) (decodeRes, error) {
+func decodeBencodeDict(bencodedString string, pos int) (DecodeRes, error) {
 	decodedMap := make(map[string]interface{})
 	idx := 1
 	for {
 		if idx >= len(bencodedString) {
-			return decodeRes{}, errorAt(pos, "dictionary is missing its closing 'e'")
+			return DecodeRes{}, errorAt(pos, "dictionary is missing its closing 'e'")
 		}
 		if bencodedString[idx] == 'e' {
 			break
 		}
 		key, err := decodeAt(bencodedString[idx:], pos + idx)
 		if err != nil {
-			return decodeRes{}, err
+			return DecodeRes{}, err
 		}
 
 		keyStr, ok := key.res.(string)
 		if !ok {
-			return decodeRes{}, errorAt(pos, "dictionary key type is not string. got=%T, val=%v", key.res, key.res)
+			return DecodeRes{}, errorAt(pos, "dictionary key type is not string. got=%T, val=%v", key.res, key.res)
 		}
 
 		idx += key.nextIdx
 
 		value, err := decodeAt(bencodedString[idx:], pos + idx)
 		if err != nil {
-			return decodeRes{}, err
+			return DecodeRes{}, err
 		}
 		decodedMap[keyStr] = value.res
 		idx += value.nextIdx
 
 	}
-	return decodeRes{res: decodedMap, nextIdx: idx + 1}, nil
+	return DecodeRes{res: decodedMap, nextIdx: idx + 1}, nil
 }
 
-func decodeBencode(bencodedString string) (decodeRes, error) {
+func decodeBencode(bencodedString string) (DecodeRes, error) {
 	return decodeAt(bencodedString, 0)
 }
 
-func decodeAt(bencodedString string, pos int) (decodeRes, error) {
+func decodeAt(bencodedString string, pos int) (DecodeRes, error) {
 	if len(bencodedString) == 0 {
-		return decodeRes{}, errorAt(pos, "unexpected end of input")
+		return DecodeRes{}, errorAt(pos, "unexpected end of input")
 	}
 
 	switch first := bencodedString[0]; {
@@ -134,7 +245,7 @@ func decodeAt(bencodedString string, pos int) (decodeRes, error) {
 	case first == 'd':
 		return decodeBencodeDict(bencodedString, pos)
 	default:
-		return decodeRes{}, errorAt(pos, "unexpected character %q", first)
+		return DecodeRes{}, errorAt(pos, "unexpected character %q", first)
 	}
 }
 
@@ -159,7 +270,7 @@ func encodeList(value []interface{}) (string, error) {
 	var str string
 	str += "l"
 	for _, ele := range value {
-		val, err := encodeBencode(decodeRes{res: ele})
+		val, err := encodeBencode(DecodeRes{res: ele})
 		if err != nil {
 			return "", err
 		}
@@ -185,7 +296,7 @@ func encodeMap(value map[string]interface{}) (string, error) {
 			return "", err
 		}
 		str += keyStr
-		valeStr, err := encodeBencode(decodeRes{res: val})
+		valeStr, err := encodeBencode(DecodeRes{res: val})
 		if err != nil {
 			return "", err
 		}
@@ -195,7 +306,7 @@ func encodeMap(value map[string]interface{}) (string, error) {
 	return str, nil 
 }
 
-func encodeBencode(decoded decodeRes) (string, error) {
+func encodeBencode(decoded DecodeRes) (string, error) {
 	res := decoded.res
 
 	valInt, ok := res.(int)
@@ -223,6 +334,9 @@ func encodeBencode(decoded decodeRes) (string, error) {
 
 func main() {
 	command := os.Args[1]
+
+	var torrent Torrent
+
 	switch command {
 	case "decode":
 		bencodedValue := os.Args[2]
@@ -233,59 +347,32 @@ func main() {
 		}
 		jsonOutput, _ := json.Marshal(decoded.res)
 		fmt.Println(string(jsonOutput))
+
 	case "info":
-		data, err := os.ReadFile(os.Args[2])
-		if err != nil {
-			fmt.Println(err)
-			return
-		}
-		decoded, err := decodeBencode(string(data))
+		err := torrent.ReadTorrent(os.Args[2])
 		if err != nil {
 			fmt.Println(err)
 			return
 		}
 
-		mp, ok := decoded.res.(map[string]interface{})
-		if !ok {
-			fmt.Printf("interface is not of type dictionary. got=%T", decoded.res)
-			return
-		}
-
-		infoDict, ok := mp["info"].(map[string]interface{})
-		if !ok {
-			fmt.Printf("interface is not of type dictionary. got=%T", decoded.res)
-			return
-		}
-
-		encodedInfoDict, err := encodeBencode(decodeRes{res: infoDict})
+		err = torrent.DecodeTorrent()
 		if err != nil {
 			fmt.Println(err)
 			return
 		}
 
-		infoHash := sha1.Sum([]byte(encodedInfoDict))
+		announce := torrent.announce
+		infoDict := torrent.infoDict
+		infoHash, err := torrent.GetSHA1InfoHash()
+		pieceLength, err := torrent.GetPieceLength()
+		pieces, err := torrent.GetPieces()
 
-		pieceLength, ok := infoDict["piece length"].(int)
-		if !ok {
-			fmt.Printf("pieceLength is not of type int, got=%T", infoDict["piece length"])
+		if err != nil {
+			fmt.Println(err)
 			return
 		}
 
-		piecesStr, ok := infoDict["pieces"].(string)
-		if !ok {
-			fmt.Printf("pieces is not of type int, got=%T", infoDict["pieces"])
-			return
-		}
-
-		idx := 0
-		pieces := make([][]byte, 0)
-
-		for idx + 20 <= len(piecesStr) {
-			pieces = append(pieces, []byte(piecesStr[idx:idx+20]))
-			idx += 20
-		}
-
-		fmt.Printf("Tracker URL: %s\n", mp["announce"])
+		fmt.Printf("Tracker URL: %s\n", announce)
 		fmt.Printf("Length: %d\n", infoDict["length"])
 		fmt.Printf("Info Hash: %x\n", infoHash)
 		fmt.Printf("Piece Length: %d\n", pieceLength)
@@ -293,7 +380,7 @@ func main() {
 		for _, hash := range pieces {
 			fmt.Printf("%x\n", hash)
 		}
-
+	case "peers":
 	default:
 		fmt.Println("Unknown command: " + command)
 		os.Exit(1)

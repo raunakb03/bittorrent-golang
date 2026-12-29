@@ -11,7 +11,7 @@ import (
 const decodeTimeout = 2 * time.Second
 
 type decodeResult struct {
-	res decodeRes
+	res DecodeRes
 	err error
 	pan interface{}
 }
