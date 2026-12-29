@@ -265,9 +265,34 @@ func main() {
 
 		infoHash := sha1.Sum([]byte(encodedInfoDict))
 
+		pieceLength, ok := infoDict["piece length"].(int)
+		if !ok {
+			fmt.Printf("pieceLength is not of type int, got=%T", infoDict["piece length"])
+			return
+		}
+
+		piecesStr, ok := infoDict["pieces"].(string)
+		if !ok {
+			fmt.Printf("pieces is not of type int, got=%T", infoDict["pieces"])
+			return
+		}
+
+		idx := 0
+		pieces := make([][]byte, 0)
+
+		for idx + 20 <= len(piecesStr) {
+			pieces = append(pieces, []byte(piecesStr[idx:idx+20]))
+			idx += 20
+		}
+
 		fmt.Printf("Tracker URL: %s\n", mp["announce"])
 		fmt.Printf("Length: %d\n", infoDict["length"])
 		fmt.Printf("Info Hash: %x\n", infoHash)
+		fmt.Printf("Piece Length: %d\n", pieceLength)
+		fmt.Printf("Piece Hashes:\n")
+		for _, hash := range pieces {
+			fmt.Printf("%x\n", hash)
+		}
 
 	default:
 		fmt.Println("Unknown command: " + command)

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # All stage slugs loaded directly from course-definition.yml
-ALL_STAGES=(ns2 eb4 ah1 mn6 ow9 rb2)
+ALL_STAGES=(ns2 eb4 ah1 mn6 ow9 rb2 bf7)
 
 # Number of stages to run (default to all stages)
 N=${1:-${#ALL_STAGES[@]}}
