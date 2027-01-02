@@ -4,11 +4,19 @@ import (
 	"crypto/sha1"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"strconv"
 	"strings"
 	"unicode"
+)
+
+const ( 
+	peerID = "-GO0001-123456789012"
+	port = "6881"
 )
 
 type DecodeRes struct {
@@ -51,7 +59,7 @@ func (t *Torrent) DecodeTorrent() error {
 	}
 	mp, ok := decoded.res.(map[string]interface{})
 	if !ok {
-		return err
+		return fmt.Errorf("torrent is not of type dictionary, got=%T", decoded.res)
 	}
 
 	announce, ok  := mp["announce"].(string)
@@ -381,6 +389,106 @@ func main() {
 			fmt.Printf("%x\n", hash)
 		}
 	case "peers":
+		err := torrent.ReadTorrent(os.Args[2])
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+
+		err = torrent.DecodeTorrent()
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+
+		params := url.Values{}
+
+		/* url */
+		trackerUrl := torrent.announce
+
+		/* info hash */
+		infoHash, err := torrent.GetSHA1InfoHash()
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		params.Set("info_hash", string(infoHash[:]))
+
+		/* peer id */
+		params.Set("peer_id", peerID)
+
+		/* port */
+		params.Set("port", port)
+
+		/* uploaded */
+		params.Set("uploaded", "0")
+
+		/* downloaded */
+		params.Set("downloaded", "0")
+
+		/* left */
+		length, ok := torrent.infoDict["length"].(int)
+		if !ok {
+			fmt.Printf("length not of type int, got=%T\n", torrent.infoDict["length"])
+			return
+		}
+		params.Set("left", strconv.Itoa(length))
+
+		/* compact */
+		params.Set("compact", "1")
+
+
+		resp, err := http.Get(trackerUrl + "?" + params.Encode())
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		defer resp.Body.Close()
+
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+
+		respStruct, err := decodeBencode(string(body))
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+
+		respDict, ok := respStruct.res.(map[string]interface{})
+		if !ok {
+			fmt.Printf("response body not a dictionary, got=%T\n", respStruct.res)
+			return
+		}
+
+		peersStr , ok:= respDict["peers"].(string)
+		if !ok {
+			fmt.Printf("peers not of type string, got=%T\n", respDict["peers"])
+			return
+		}
+
+		peers := make([]string, 0)
+
+		for idx := 0; idx+6 <= len(peersStr); idx += 6 {
+			peer := ""
+			for i := 0; i < 4; i++ {
+				peer += strconv.Itoa(int(peersStr[idx+i]))
+				peer += "."
+			}
+			peer = peer[:len(peer)-1] 
+
+			peerPort := int(peersStr[idx+4])*256 + int(peersStr[idx+5])
+			peer += ":" + strconv.Itoa(peerPort)
+
+			peers = append(peers, peer)
+		}
+
+		for _, peer := range peers {
+			fmt.Println(peer)
+		}
+
 	default:
 		fmt.Println("Unknown command: " + command)
 		os.Exit(1)
